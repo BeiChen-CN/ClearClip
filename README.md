@@ -1,4 +1,4 @@
-# 澄影 · ClearClip (`v1.0.0`)
+# 澄影 · ClearClip 
 
 基于 **Kotlin Multiplatform + Jetpack Compose** 打造的多平台无水印媒体解析与智能下载工作台。
 
