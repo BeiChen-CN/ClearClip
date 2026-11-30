@@ -5,6 +5,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.JsonArray
@@ -29,25 +30,33 @@ sealed interface UpdateCheckResult {
 
 object GitHubUpdateChecker {
 
+    private const val webUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
     suspend fun checkLatestRelease(
         client: HttpClient,
         currentVersion: String = AppBrand.VERSION_NAME
     ): UpdateCheckResult = runCatching {
-        val resp = client.get(AppBrand.GITHUB_RELEASES_API) {
-            header(HttpHeaders.Accept, "application/vnd.github+json")
-            header(HttpHeaders.UserAgent, "${AppBrand.NAME_EN}/${AppBrand.VERSION_NAME}")
-        }
-        if (resp.status == HttpStatusCode.NotFound) {
-            return UpdateCheckResult.UpToDate(
-                currentVersion = currentVersion,
-                release = null
+        val apiResp = runCatching {
+            client.get(AppBrand.GITHUB_RELEASES_API) {
+                header(HttpHeaders.Accept, "application/vnd.github+json")
+                header(HttpHeaders.UserAgent, "${AppBrand.NAME_EN}/${AppBrand.VERSION_NAME}")
+            }
+        }.getOrNull()
+
+        val info = when {
+            apiResp != null && apiResp.status == HttpStatusCode.NotFound ->
+                return UpdateCheckResult.UpToDate(currentVersion = currentVersion, release = null)
+
+            apiResp != null && apiResp.status.value in 200..299 ->
+                parseReleaseJson(apiResp.bodyAsText())
+
+            else -> null
+        } ?: checkViaGitHubWebReleases(client)
+            ?: return UpdateCheckResult.Failed(
+                apiResp?.let { "GitHub 响应 HTTP ${it.status.value}，且网页回退未获取到版本信息" }
+                    ?: "无法连接 GitHub，请检查网络或代理设置"
             )
-        }
-        if (resp.status.value !in 200..299) {
-            return UpdateCheckResult.Failed("GitHub 接口返回 HTTP ${resp.status.value}")
-        }
-        val info = parseReleaseJson(resp.bodyAsText())
-            ?: return UpdateCheckResult.Failed("未能解析 GitHub Release 响应数据")
 
         if (isNewerVersion(remoteVersion = info.tagName, localVersion = currentVersion)) {
             UpdateCheckResult.UpdateAvailable(info)
@@ -56,6 +65,41 @@ object GitHubUpdateChecker {
         }
     }.getOrElse { err ->
         UpdateCheckResult.Failed(err.message ?: "无法连接 GitHub，请检查网络或代理设置")
+    }
+
+    private suspend fun checkViaGitHubWebReleases(client: HttpClient): GitHubReleaseInfo? = runCatching {
+        val latestResp = client.get("${AppBrand.GITHUB_RELEASES_URL}/latest") {
+            header(HttpHeaders.UserAgent, webUa)
+            header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
+        }
+        val finalUrl = latestResp.request.url.toString()
+        val html = latestResp.bodyAsText()
+        val tag = parseWebReleaseTag(finalUrl, html) ?: return@runCatching null
+        val assetsHtml = runCatching {
+            client.get("${AppBrand.GITHUB_RELEASES_URL}/expanded_assets/$tag") {
+                header(HttpHeaders.UserAgent, webUa)
+            }.bodyAsText()
+        }.getOrDefault("")
+        val apkHref = Regex("""href="([^"]+\.apk)"""").find(assetsHtml)?.groupValues?.get(1)
+        val apkUrl = apkHref?.let { if (it.startsWith("http")) it else "https://github.com$it" }
+        GitHubReleaseInfo(
+            tagName = tag,
+            releaseTitle = "${AppBrand.DISPLAY_NAME} $tag",
+            body = "",
+            htmlUrl = "${AppBrand.GITHUB_RELEASES_URL}/tag/$tag",
+            apkDownloadUrl = apkUrl,
+            publishedAt = ""
+        )
+    }.getOrNull()
+
+    internal fun parseWebReleaseTag(finalUrl: String, html: String): String? {
+        Regex("""/releases/tag/([^/?#]+)""").find(finalUrl)?.groupValues?.get(1)?.let {
+            if (it.isNotBlank()) return it
+        }
+        Regex("""/releases/tag/([^"/?#<]+)""").find(html)?.groupValues?.get(1)?.let {
+            if (it.isNotBlank()) return it
+        }
+        return null
     }
 
     internal fun parseReleaseJson(rawJson: String): GitHubReleaseInfo? {

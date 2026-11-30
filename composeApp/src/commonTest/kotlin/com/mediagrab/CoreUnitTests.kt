@@ -558,5 +558,9 @@ class CoreUnitTests {
             "https://github.com/BeiChen-CN/ClearClip/releases/download/v1.2.0/ClearClip-v1.2.0.apk",
             parsedRelease.apkDownloadUrl
         )
+        assertEquals(
+            "v1.0.0",
+            GitHubUpdateChecker.parseWebReleaseTag("https://github.com/BeiChen-CN/ClearClip/releases/tag/v1.0.0", "")
+        )
     }
 }
