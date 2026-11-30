@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">ClearClip</string>
+    <string name="tile_quick_parse_label">澄影 解析</string>
+    <string name="shortcut_parse_short">解析剪贴板</string>
+    <string name="shortcut_parse_long">从剪贴板读取并解析链接</string>
+    <string name="shortcut_downloads_short">下载队列</string>
+    <string name="shortcut_downloads_long">查看后台下载与混流任务</string>
+</resources>
